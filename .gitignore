@@ -10,3 +10,13 @@ wheels/
 .venv
 .env
 .vscode
+
+# Local configuration and generated files
+.env.*
+!.env.example
+node_modules/
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+workspace/

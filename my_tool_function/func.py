@@ -1,60 +1,57 @@
 import os
+from pathlib import Path
 from agents import function_tool
 
 
+def operate(file_name=None, folder_name=None, content=None, file_path=None, read=False):
+    root = Path(os.getenv("AGENT_WORKSPACE") or "workspace").expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+
+    def resolve(relative):
+        path = Path(relative)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("Use a relative workspace path")
+        current = root
+        for part in path.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError("Symbolic links are not supported")
+        resolved = current.resolve()
+        if not resolved.is_relative_to(root):
+            raise ValueError("Outside workspace")
+        return resolved
+
+    if read:
+        if not file_path:
+            raise ValueError("Supply a relative file path")
+        return resolve(file_path).read_text(encoding="utf-8")
+    folder = resolve(folder_name or ".")
+    if not file_name:
+        folder.mkdir(parents=True, exist_ok=True)
+        return "Directory ready"
+    if Path(file_name).is_absolute():
+        raise ValueError("Use a relative filename")
+    target = resolve(Path(folder_name or ".") / file_name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    mode = "x"
+    if target.exists():
+        if not target.is_file() or target.stat().st_nlink != 1:
+            raise ValueError("Expected a regular workspace file")
+        relative = str(target.relative_to(root))
+        if input(f"Type {relative!r} to approve replacing this file: ") != relative:
+            return "Overwrite declined"
+        mode = "w"
+    with target.open(mode, encoding="utf-8") as stream:
+        stream.write(content or "")
+    return "File written"
+
+
 @function_tool(strict_mode=False)
-def file_and_folder_handler(
-    file_name: str = None,
-    folder_name: str = None,
-    content: str = None,
-    file_path: str = None,
-    read: bool = None
-):
-    """
-    📦 File and Folder Handler Tool
-
-    This function creates a folder, writes a file, and optionally reads the file content.
-
-    Parameters:
-    - file_name (str): The name of the file to be created.
-    - folder_name (str): The name of the folder where the file will be created.
-    - content (str): The content to write inside the file.
-    - file_path (str): The full path of the file to read (if reading).
-    - read (bool): If True, the function will read the file instead of writing.
-
-    Returns:
-    - str: A message describing the result of the operation or the file content.
-    """
+def file_and_folder_handler(file_name: str | None = None, folder_name: str | None = None,
+                            content: str | None = None, file_path: str | None = None,
+                            read: bool = False):
+    """Read or create files using relative paths in the configured workspace."""
     try:
-        result_messages = []
-
-        # ✅ Create folder if provided
-        if folder_name:
-            os.makedirs(folder_name, exist_ok=True)
-            result_messages.append(f"📁 Folder '{folder_name}' is ready.")
-
-        # ✅ Read file content if requested
-        if read and file_path:
-            if os.path.exists(file_path):
-                with open(file_path, "r", encoding="utf-8") as f:
-                    file_data = f.read()
-                return f"📖 Content of '{file_path}':\n{file_data}"
-            else:
-                return f"❌ File '{file_path}' does not exist."
-
-        # ✅ Create file if file_name is provided
-        if file_name:
-            full_path = os.path.join(folder_name, file_name) if folder_name else file_name
-            with open(full_path, "w", encoding="utf-8") as f:
-                f.write(content if content else "")
-            result_messages.append(f"📄 File '{full_path}' created successfully.")
-            if content:
-                result_messages.append(f"📝 Content written to '{full_path}'.")
-
-        # ✅ Return summary
-        if not result_messages:
-            return "⚠️ No operation performed. Please provide parameters."
-        return "\n".join(result_messages)
-
-    except Exception as e:
-        return f"⚠️ Error occurred: {e}"
+        return operate(file_name, folder_name, content, file_path, read)
+    except (EOFError, OSError, ValueError):
+        return "Operation rejected. Check the path and local permissions."
